@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="tr" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>NFC Okuyucu - Web NFC</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        slate: {
+                            950: '#020617',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Dokunmatik ekranlarda seçim ve vurgu iyileştirmeleri */
+        * {
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            background-color: #020617;
+            color: #f8fafc;
+            font-family: 'Inter', sans-serif;
+            overflow-x: hidden;
+        }
+        /* Tarama sırasında nabız (pulse) animasyonu */
+        @keyframes nfc-pulse {
+            0% {
+                transform: scale(0.95);
+                box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.7);
+            }
+            70% {
+                transform: scale(1.05);
+                box-shadow: 0 0 0 28px rgba(56, 189, 248, 0);
+            }
+            100% {
+                transform: scale(0.95);
+                box-shadow: 0 0 0 0 rgba(56, 189, 248, 0);
+            }
+        }
+        .scanning-pulse {
+            animation: nfc-pulse 1.8s infinite cubic-bezier(0.4, 0, 0.6, 1);
+        }
+        /* Yumuşak kaydırma çubuğu */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #0f172a;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 9999px;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col bg-slate-950 text-slate-100 antialiased">
+
+    <!-- Bildirim (Toast) Kutusu -->
+    <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm font-medium shadow-2xl transition-all duration-300 opacity-0 pointer-events-none translate-y-[-12px] flex items-center gap-2 max-w-[90vw]">
+        <svg id="toast-icon" class="w-4 h-4 text-sky-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+        </svg>
+        <span id="toast-msg" class="truncate">Bildirim</span>
+    </div>
+
+    <!-- Üst Başlık ve Durum Çubuğu -->
+    <header class="w-full sticky top-0 z-30 bg-slate-950/85 backdrop-blur-md border-b border-slate-800/80">
+        <div class="max-w-lg mx-auto px-4 py-4 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
+                    <!-- NFC İkonu -->
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.141 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold tracking-tight text-white leading-tight">NFC Okuyucu</h1>
+                    <p class="text-xs text-slate-400">Web NFC & UID Tarayıcı</p>
+                </div>
+            </div>
+
+            <!-- Web NFC Destek Rozeti -->
+            <div id="support-badge" class="px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 border bg-slate-900 border-slate-700 text-slate-300 shrink-0">
+                <span id="support-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+                <span id="support-text">Kontrol ediliyor...</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Ana İçerik -->
+    <main class="flex-1 w-full max-w-lg mx-auto px-4 py-6 flex flex-col gap-6">
+
+        <!-- Destek / HTTPS Uyarı Kartı (Gerektiğinde Görünür) -->
+        <div id="warning-banner" class="hidden rounded-2xl p-4 bg-amber-500/10 border border-amber-500/30 text-amber-200 text-sm leading-relaxed">
+            <div class="flex items-start gap-3">
+                <svg class="w-5 h-5 text-amber-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
+                </svg>
+                <div>
+                    <p id="warning-title" class="font-semibold text-amber-300 mb-1">Web NFC Desteklenmiyor</p>
+                    <p id="warning-desc" class="text-xs text-amber-200/80">Bu tarayıcı veya WebView şu an Web NFC API desteklemiyor. Android Chrome (HTTPS üzerinde) kullanabilir veya aşağıdan <strong>Demo Okuma</strong> ile arayüzü test edebilirsin.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tarama Butonu Alanı -->
+        <section class="flex flex-col items-center justify-center py-6 px-4 rounded-3xl bg-slate-900/60 border border-slate-800/80 shadow-xl">
+            <div class="relative flex items-center justify-center mb-5">
+                <button id="scan-btn" type="button" class="w-40 h-40 rounded-full bg-gradient-to-br from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 active:scale-95 text-white font-bold shadow-lg shadow-sky-500/25 border-4 border-slate-900 ring-2 ring-sky-500/40 flex flex-col items-center justify-center gap-2 transition-all duration-200 focus:outline-none">
+                    <svg id="scan-icon" class="w-12 h-12" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.141 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0"></path>
+                    </svg>
+                    <span id="scan-btn-text" class="text-sm font-semibold px-3 text-center leading-tight">NFC Okumayı Başlat</span>
+                </button>
+            </div>
+
+            <p id="scan-status" class="text-sm text-slate-300 font-medium text-center">Hazır. Başlamak için butona dokunun.</p>
+            <p class="text-xs text-slate-500 text-center mt-1 max-w-xs">Etiketi veya anahtarlığı telefonun arka NFC antenine yaklaştırın.</p>
+
+            <!-- Demo Okuma Butonu -->
+            <div class="mt-5 pt-4 border-t border-slate-800/80 w-full flex justify-center">
+                <button id="demo-btn" type="button" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 border border-slate-700 text-slate-200 text-xs font-medium flex items-center gap-2 transition-all">
+                    <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                    </svg>
+                    <span>Demo Okuma (Test Et)</span>
+                </button>
+            </div>
+        </section>
+
+        <!-- Son Okunan Etiket Sonucu -->
+        <section id="result-section" class="hidden flex-col gap-3">
+            <div class="flex items-center justify-between px-1">
+                <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wider">Son Okunan Etiket</h2>
+                <span id="result-time" class="text-xs text-slate-500 font-mono">--:--:--</span>
+            </div>
+
+            <!-- UID Kartı -->
+            <div class="rounded-2xl bg-slate-900 border border-slate-800 p-4 shadow-lg">
+                <div class="flex items-center justify-between gap-2 mb-2">
+                    <span class="text-xs font-medium text-slate-400">Seri Numarası (UID)</span>
+                    <button id="copy-uid-btn" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 active:scale-95 text-sky-400 text-xs font-medium flex items-center gap-1 border border-slate-700 transition-all">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path>
+                        </svg>
+                        <span>Kopyala</span>
+                    </button>
+                </div>
+                <p id="result-uid" class="text-lg font-mono font-bold text-white tracking-wider break-all select-all">--</p>
+            </div>
+
+            <!-- NDEF Kayıtları Konteyneri -->
+            <div id="records-container" class="flex flex-col gap-3">
+                <!-- Dinamik olarak doldurulacak -->
+            </div>
+
+            <!-- Sadece UID / Şifreli Etiket Bilgi Kutusu -->
+            <div id="empty-ndef-info" class="hidden rounded-2xl bg-indigo-500/10 border border-indigo-500/30 p-4 text-xs text-indigo-200 leading-relaxed">
+                <p class="font-semibold text-indigo-300 mb-1">ℹ️ İçerik (NDEF) Bulunamadı veya Kilitli</p>
+                <p>Bu etiketin yalnızca <strong>UID (Seri Numarası)</strong> okunabildi. Etiket boş olabilir, yazmaya/okumaya karşı şifreli bir sektöre (ör. bina giriş / MIFARE) sahip olabilir veya NDEF formatında veri içermeyebilir.</p>
+            </div>
+        </section>
+
+        <!-- Tarama Geçmişi Bölümü -->
+        <section class="flex flex-col gap-3 mt-2">
+            <div class="flex items-center justify-between px-1">
+                <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wider">Tarama Geçmişi</h2>
+                <button id="clear-history-btn" type="button" class="text-xs text-rose-400 hover:text-rose-300 font-medium px-2 py-1 rounded-lg hover:bg-rose-500/10 transition-colors hidden">
+                    Geçmişi Temizle
+                </button>
+            </div>
+
+            <div id="history-list" class="flex flex-col gap-2.5">
+                <!-- Geçmiş öğeleri buraya eklenecek -->
+                <div id="history-empty" class="rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 p-6 text-center text-xs text-slate-500">
+                    Henüz kaydedilmiş bir tarama yok.
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Alt Bilgi -->
+    <footer class="w-full py-5 px-4 text-center text-xs text-slate-600 border-t border-slate-900 mt-auto">
+        <p>Web NFC API (NDEFReader) tabanlıdır • APK / WebView uyumlu</p>
+    </footer>
+
+    <script>
+        // Durum ve Sabitler
+        const STORAGE_KEY = 'nfc_reader_history_v1';
+        let isScanning = false;
+        let ndefReader = null;
+        let abortController = null;
+        let currentUid = '';
+        let scanHistory = [];
+        let toastTimer = null;
+
+        // DOM Elemanları
+        const supportBadge = document.getElementById('support-badge');
+        const supportDot = document.getElementById('support-dot');
+        const supportText = document.getElementById('support-text');
+        const warningBanner = document.getElementById('warning-banner');
+        const warningTitle = document.getElementById('warning-title');
+        const warningDesc = document.getElementById('warning-desc');
+
+        const scanBtn = document.getElementById('scan-btn');
+        const scanBtnText = document.getElementById('scan-btn-text');
+        const scanStatus = document.getElementById('scan-status');
+        const demoBtn = document.getElementById('demo-btn');
+
+        const resultSection = document.getElementById('result-section');
+        const resultTime = document.getElementById('result-time');
+        const resultUid = document.getElementById('result-uid');
+        const copyUidBtn = document.getElementById('copy-uid-btn');
+        const recordsContainer = document.getElementById('records-container');
+        const emptyNdefInfo = document.getElementById('empty-ndef-info');
+
+        const historyList = document.getElementById('history-list');
+        const historyEmpty = document.getElementById('history-empty');
+        const clearHistoryBtn = document.getElementById('clear-history-btn');
+
+        const toast = document.getElementById('toast');
+        const toastMsg = document.getElementById('toast-msg');
+
+        // Bildirim (Toast) Gösterme Fonksiyonu
+        function showToast(message) {
+            toastMsg.textContent = message;
+            toast.classList.remove('opacity-0', 'translate-y-[-12px]', 'pointer-events-none');
+            toast.classList.add('opacity-100', 'translate-y-0');
+
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toast.classList.remove('opacity-100', 'translate-y-0');
+                toast.classList.add('opacity-0', 'translate-y-[-12px]', 'pointer-events-none');
+            }, 2600);
+        }
+
+        // Güvenli Kopyalama Fonksiyonu (WebView ve iFrame uyumlu)
+        function copyToClipboard(text, label = 'Metin') {
+            if (!text) return;
+            try {
+                const tempInput = document.createElement('textarea');
+                tempInput.value = text;
+                tempInput.setAttribute('readonly', '');
+                tempInput.style.position = 'fixed';
+                tempInput.style.left = '-9999px';
+                document.body.appendChild(tempInput);
+                tempInput.select();
+                tempInput.setSelectionRange(0, 99999);
+                const successful = document.execCommand('copy');
+                document.body.removeChild(tempInput);
+
+                if (successful) {
+                    showToast(`${label} panoya kopyalandı`);
+                } else {
+                    showToast('Kopyalama başarısız oldu');
+                }
+            } catch (err) {
+                console.error('Kopyalama hatası:', err);
+                showToast('Kopyalama desteklenmiyor');
+            }
+        }
+
+        // Web NFC ve HTTPS Destek Kontrolü
+        function checkNfcSupport() {
+            const isSecure = window.isSecureContext;
+            const hasNdef = ('NDEFReader' in window);
+
+            if (hasNdef && isSecure) {
+                supportDot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+                supportText.textContent = 'NFC Hazır';
+                supportBadge.className = 'px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 border bg-emerald-500/10 border-emerald-500/30 text-emerald-300 shrink-0';
+                warningBanner.classList.add('hidden');
+                return true;
+            } else if (!isSecure && hasNdef) {
+                supportDot.className = 'w-2 h-2 rounded-full bg-amber-400';
+                supportText.textContent = 'HTTPS Gerekli';
+                supportBadge.className = 'px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 border bg-amber-500/10 border-amber-500/30 text-amber-300 shrink-0';
+                warningTitle.textContent = 'Güvenli Bağlantı (HTTPS) Gerekli';
+                warningDesc.textContent = 'Web NFC API yalnızca HTTPS veya localhost üzerinden çalışır. Lütfen siteyi HTTPS olarak yayınlayın.';
+                warningBanner.classList.remove('hidden');
+                return false;
+            } else {
+                supportDot.className = 'w-2 h-2 rounded-full bg-rose-400';
+                supportText.textContent = 'Desteklenmiyor';
+                supportBadge.className = 'px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 border bg-rose-500/10 border-rose-500/30 text-rose-300 shrink-0';
+                warningTitle.textContent = 'Web NFC Bu Tarayıcıda Yok';
+                warningDesc.innerHTML = 'Android Chrome (HTTPS) cihazlarda doğrudan çalışır. Standart WebView veya masaüstünde arayüzü denemek için <strong>Demo Okuma</strong> butonunu kullanabilirsin.';
+                warningBanner.classList.remove('hidden');
+                return false;
+            }
+        }
+
+        // Tarama Butonu Görünümünü Güncelle
+        function updateScanUI(scanning) {
+            isScanning = scanning;
+            if (scanning) {
+                scanBtn.classList.add('scanning-pulse', 'from-sky-400', 'to-cyan-500');
+                scanBtn.classList.remove('from-sky-500', 'to-blue-600');
+                scanBtnText.textContent = 'Taramayı Durdur';
+                scanStatus.textContent = 'Etiket bekleniyor... Telefona yaklaştırın.';
+                scanStatus.className = 'text-sm text-sky-400 font-semibold text-center';
+            } else {
+                scanBtn.classList.remove('scanning-pulse', 'from-sky-400', 'to-cyan-500');
+                scanBtn.classList.add('from-sky-500', 'to-blue-600');
+                scanBtnText.textContent = 'NFC Okumayı Başlat';
+                scanStatus.textContent = 'Hazır. Başlamak için butona dokunun.';
+                scanStatus.className = 'text-sm text-slate-300 font-medium text-center';
+            }
+        }
+
+        // NFC Okumayı Başlat / Durdur
+        async function toggleScan() {
+            if (isScanning) {
+                if (abortController) {
+                    abortController.abort();
+                    abortController = null;
+                }
+                updateScanUI(false);
+                showToast('Tarama durduruldu');
+                return;
+            }
+
+            if (!('NDEFReader' in window)) {
+                showToast('Bu cihazda Web NFC desteklenmiyor. Demo butonunu deneyin.');
+                return;
+            }
+
+            if (!window.isSecureContext) {
+                showToast('Web NFC için HTTPS bağlantısı gereklidir.');
+                return;
+            }
+
+            try {
+                ndefReader = new NDEFReader();
+                abortController = new AbortController();
+
+                await ndefReader.scan({ signal: abortController.signal });
+                updateScanUI(true);
+                showToast('NFC tarayıcı başlatıldı');
+
+                ndefReader.addEventListener('readingerror', () => {
+                    showToast('Etiket okunamadı! Tekrar yaklaştırın.');
+                    scanStatus.textContent = 'Okuma hatası. Etiket şifreli veya bozuk olabilir.';
+                    scanStatus.className = 'text-sm text-amber-400 font-medium text-center';
+                }, { signal: abortController.signal });
+
+                ndefReader.addEventListener('reading', ({ message, serialNumber }) => {
+                    const parsedRecords = [];
+                    if (message && message.records) {
+                        for (const record of message.records) {
+                            parsedRecords.push(parseNdefRecord(record));
+                        }
+                    }
+
+                    const scanData = {
+                        uid: serialNumber || 'Bilinmiyor',
+                        timestamp: new Date().toLocaleTimeString('tr-TR'),
+                        dateStr: new Date().toLocaleDateString('tr-TR'),
+                        records: parsedRecords,
+                        isDemo: false
+                    };
+
+                    displayScanResult(scanData);
+                    saveToHistory(scanData);
+                    if (navigator.vibrate) navigator.vibrate(100);
+                    showToast('NFC etiketi başarıyla okundu!');
+                }, { signal: abortController.signal });
+
+            } catch (error) {
+                console.error('NFC başlatma hatası:', error);
+                updateScanUI(false);
+                if (error.name === 'NotAllowedError') {
+                    showToast('NFC izni reddedildi.');
+                } else {
+                    showToast(`Hata: ${error.message}`);
+                }
+            }
+        }
+
+        // NDEF Kaydını Çözümle
+        function parseNdefRecord(record) {
+            const type = record.recordType || 'unknown';
+            const mediaType = record.mediaType || '-';
+            let decodedText = '';
+
+            try {
+                if (record.data) {
+                    const decoder = new TextDecoder(record.encoding || 'utf-8');
+                    decodedText = decoder.decode(record.data);
+                }
+            } catch (e) {
+                decodedText = '[İkili/Okunamayan Veri]';
+            }
+
+            return {
+                recordType: type,
+                mediaType: mediaType,
+                content: decodedText
+            };
+        }
+
+        // Sonucu Ekranda Göster
+        function displayScanResult(data) {
+            currentUid = data.uid;
+            resultUid.textContent = data.uid;
+            resultTime.textContent = `${data.dateStr} ${data.timestamp}` + (data.isDemo ? ' (DEMO)' : '');
+            recordsContainer.innerHTML = '';
+
+            if (data.records && data.records.length > 0) {
+                emptyNdefInfo.classList.add('hidden');
+                data.records.forEach((rec, index) => {
+                    const card = document.createElement('div');
+                    card.className = 'rounded-2xl bg-slate-900 border border-slate-800 p-4 shadow-md flex flex-col gap-2';
+
+                    const header = document.createElement('div');
+                    header.className = 'flex items-center justify-between gap-2';
+
+                    const badges = document.createElement('div');
+                    badges.className = 'flex flex-wrap items-center gap-1.5';
+                    badges.innerHTML = `
+                        <span class="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[11px] font-semibold">Kayıt #${index + 1}</span>
+                        <span class="px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 text-[11px] font-mono">Tür: ${escapeHtml(rec.recordType)}</span>
+                        ${rec.mediaType !== '-' ? `<span class="px-2 py-0.5 rounded-md bg-slate-800 text-slate-400 text-[11px] font-mono">${escapeHtml(rec.mediaType)}</span>` : ''}
+                    `;
+
+                    const copyBtn = document.createElement('button');
+                    copyBtn.type = 'button';
+                    copyBtn.className = 'px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 active:scale-95 text-sky-400 text-xs font-medium border border-slate-700 transition-all shrink-0';
+                    copyBtn.textContent = 'Kopyala';
+                    copyBtn.addEventListener('click', () => copyToClipboard(rec.content, 'İçerik'));
+
+                    header.appendChild(badges);
+                    header.appendChild(copyBtn);
+
+                    const contentBox = document.createElement('div');
+                    contentBox.className = 'mt-1 p-3 rounded-xl bg-slate-950 border border-slate-800/80 text-sm text-slate-100 break-all font-medium';
+
+                    if (rec.recordType === 'url' && (rec.content.startsWith('http://') || rec.content.startsWith('https://'))) {
+                        contentBox.innerHTML = `<a href="${escapeHtml(rec.content)}" target="_blank" rel="noopener noreferrer" class="text-sky-400 underline decoration-sky-400/50 hover:text-sky-300">${escapeHtml(rec.content)}</a>`;
+                    } else {
+                        contentBox.textContent = rec.content || '(Boş içerik)';
+                    }
+
+                    card.appendChild(header);
+                    card.appendChild(contentBox);
+                    recordsContainer.appendChild(card);
+                });
+            } else {
+                emptyNdefInfo.classList.remove('hidden');
+            }
+
+            resultSection.classList.remove('hidden');
+            resultSection.classList.add('flex');
+        }
+
+        // XSS Koruması için basit escape fonksiyonu
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        // Geçmişi Yükle
+        function loadHistory() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                scanHistory = raw ? JSON.parse(raw) : [];
+            } catch (e) {
+                scanHistory = [];
+            }
+            renderHistory();
+        }
+
+        // Geçmişe Kaydet
+        function saveToHistory(item) {
+            scanHistory.unshift(item);
+            if (scanHistory.length > 20) scanHistory.pop(); // En fazla son 20 kayıt
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(scanHistory));
+            } catch (e) {
+                console.error('localStorage kayıt hatası:', e);
+            }
+            renderHistory();
+        }
+
+        // Geçmişi Ekrana Çiz
+        function renderHistory() {
+            historyList.innerHTML = '';
+
+            if (scanHistory.length === 0) {
+                historyList.appendChild(historyEmpty);
+                historyEmpty.classList.remove('hidden');
+                clearHistoryBtn.classList.add('hidden');
+                return;
+            }
+
+            historyEmpty.classList.add('hidden');
+            clearHistoryBtn.classList.remove('hidden');
+
+            scanHistory.forEach((item) => {
+                const row = document.createElement('div');
+                row.className = 'rounded-2xl bg-slate-900/70 hover:bg-slate-900 border border-slate-800/80 p-3.5 flex items-center justify-between gap-3 cursor-pointer transition-colors';
+                row.innerHTML = `
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-2">
+                            <span class="font-mono text-sm font-semibold text-slate-100 truncate">${escapeHtml(item.uid)}</span>
+                            ${item.isDemo ? '<span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[10px] font-semibold">DEMO</span>' : ''}
+                        </div>
+                        <p class="text-xs text-slate-400 mt-0.5 truncate">
+                            ${item.records && item.records.length > 0 ? `${item.records.length} NDEF kaydı` : 'Sadece UID / Şifreli'} • ${escapeHtml(item.timestamp)}
+                        </p>
+                    </div>
+                    <svg class="w-4 h-4 text-slate-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                    </svg>
+                `;
+                row.addEventListener('click', () => {
+                    displayScanResult(item);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                });
+                historyList.appendChild(row);
+            });
+        }
+
+        // Demo Okuma Senaryosu (Sırayla dolu ve sadece UID etiket üretir)
+        let demoCounter = 0;
+        function runDemoScan() {
+            demoCounter++;
+            const now = new Date();
+            let demoData;
+
+            if (demoCounter % 2 === 1) {
+                demoData = {
+                    uid: '04:A3:2B:9C:5E:1F:80',
+                    timestamp: now.toLocaleTimeString('tr-TR'),
+                    dateStr: now.toLocaleDateString('tr-TR'),
+                    isDemo: true,
+                    records: [
+                        {
+                            recordType: 'text',
+                            mediaType: 'text/plain',
+                            content: 'Merhaba! Bu bir demo NFC etiket metnidir.'
+                        },
+                        {
+                            recordType: 'url',
+                            mediaType: '-',
+                            content: 'https://developer.mozilla.org/en-US/docs/Web/API/Web_NFC_API'
+                        }
+                    ]
+                };
+            } else {
+                demoData = {
+                    uid: 'E2:80:11:60:20:00:4F',
+                    timestamp: now.toLocaleTimeString('tr-TR'),
+                    dateStr: now.toLocaleDateString('tr-TR'),
+                    isDemo: true,
+                    records: []
+                };
+            }
+
+            displayScanResult(demoData);
+            saveToHistory(demoData);
+            showToast('Demo etiket okutuldu');
+        }
+
+        // Olay Dinleyicileri (Event Listeners)
+        scanBtn.addEventListener('click', toggleScan);
+        demoBtn.addEventListener('click', runDemoScan);
+        copyUidBtn.addEventListener('click', () => copyToClipboard(currentUid, 'UID'));
+
+        clearHistoryBtn.addEventListener('click', () => {
+            scanHistory = [];
+            localStorage.removeItem(STORAGE_KEY);
+            renderHistory();
+            showToast('Tarama geçmişi temizlendi');
+        });
+
+        // Başlangıçta Çalıştır
+        window.addEventListener('DOMContentLoaded', () => {
+            checkNfcSupport();
+            loadHistory();
+        });
+    </script>
+</body>
+</html>
